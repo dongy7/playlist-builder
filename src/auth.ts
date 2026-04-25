@@ -111,8 +111,10 @@ async function runOAuthFlow(config: AppConfig): Promise<string> {
       }
       const error = reqUrl.searchParams.get("error");
       if (error) {
-        reject(new Error(`Spotify authorization failed: ${error}`));
-        return new Response(`Authorization failed: ${error}. You can close this window.`, {
+        const errorDesc = reqUrl.searchParams.get("error_description");
+        const detail = errorDesc ? `${error}: ${errorDesc}` : error;
+        reject(new Error(`Spotify authorization failed: ${detail}`));
+        return new Response(`Authorization failed: ${detail}. You can close this window.`, {
           status: 400,
         });
       }
