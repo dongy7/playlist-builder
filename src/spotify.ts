@@ -90,13 +90,12 @@ export class SpotifyClient {
   }
 
   async createPlaylist(
-    userId: string,
     name: string,
     visibility: "public" | "private",
     description?: string,
   ): Promise<PlaylistResponse> {
     try {
-      return await this.request<PlaylistResponse>("POST", `/users/${userId}/playlists`, {
+      return await this.request<PlaylistResponse>("POST", "/me/playlists", {
         name,
         public: visibility === "public",
         description: description ?? "",

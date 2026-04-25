@@ -100,12 +100,10 @@ async function main(): Promise<void> {
     : await getAccessToken(config);
   const client = new SpotifyClient(accessToken);
 
-  let userId: string | null = null;
   if (args.dryRun) {
     console.log("Dry run: searching tracks only, no playlist will be created.");
   } else {
     const user = await client.getCurrentUser();
-    userId = user.id;
     console.log(`Authenticated as ${user.display_name ?? user.id}`);
   }
 
@@ -154,7 +152,6 @@ async function main(): Promise<void> {
     `\nCreating ${args.visibility} playlist "${args.name}" with ${matched.length} track(s)...`,
   );
   const playlist = await client.createPlaylist(
-    userId!,
     args.name,
     args.visibility,
     args.description,
