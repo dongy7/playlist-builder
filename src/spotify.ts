@@ -121,7 +121,7 @@ export class SpotifyClient {
   async addTracks(playlistId: string, uris: string[]): Promise<void> {
     for (let i = 0; i < uris.length; i += 100) {
       const chunk = uris.slice(i, i + 100);
-      await this.request("POST", `/playlists/${playlistId}/tracks`, { uris: chunk });
+      await this.request("POST", `/playlists/${playlistId}/items`, { uris: chunk });
     }
   }
 }
