@@ -16,6 +16,9 @@ Options:
   -v, --visibility <vis>       Playlist visibility: public | private (default: private)
   -c, --config <path>          Path to a JSON config file with Spotify credentials
   -d, --description <text>     Optional playlist description
+      --search-delay-ms <ms>   Delay between Spotify search calls (default: 250).
+                               Lower values import faster but risk 429 rate limits;
+                               raise this if you see "rate-limited by Spotify" lines.
       --dry-run                Search for tracks and print a match report without
                                creating a playlist. Skips the OAuth flow and uses
                                client credentials, so no browser login is needed.
@@ -34,7 +37,10 @@ interface CliArgs {
   config?: string;
   description?: string;
   dryRun: boolean;
+  searchDelayMs: number;
 }
+
+const DEFAULT_SEARCH_DELAY_MS = 250;
 
 function parseCliArgs(): CliArgs {
   const { values } = parseArgs({
@@ -45,6 +51,7 @@ function parseCliArgs(): CliArgs {
       visibility: { type: "string", short: "v" },
       config: { type: "string", short: "c" },
       description: { type: "string", short: "d" },
+      "search-delay-ms": { type: "string" },
       "dry-run": { type: "boolean" },
       help: { type: "boolean", short: "h" },
     },
@@ -67,6 +74,16 @@ function parseCliArgs(): CliArgs {
     fatal(`Invalid --visibility "${values.visibility}". Use "public" or "private".`);
   }
 
+  const rawDelay = values["search-delay-ms"];
+  let searchDelayMs = DEFAULT_SEARCH_DELAY_MS;
+  if (rawDelay !== undefined) {
+    const parsed = Number(rawDelay);
+    if (!Number.isFinite(parsed) || parsed < 0 || !Number.isInteger(parsed)) {
+      fatal(`Invalid --search-delay-ms "${rawDelay}". Must be a non-negative integer.`);
+    }
+    searchDelayMs = parsed;
+  }
+
   return {
     file: values.file!,
     name: values.name ?? "",
@@ -74,6 +91,7 @@ function parseCliArgs(): CliArgs {
     config: values.config,
     description: values.description,
     dryRun,
+    searchDelayMs,
   };
 }
 
@@ -109,7 +127,6 @@ async function main(): Promise<void> {
 
   const matched: MatchedTrack[] = [];
   const unmatched: UnmatchedTrack[] = [];
-  const SEARCH_DELAY_MS = 100;
 
   for (let i = 0; i < tracks.length; i++) {
     const track = tracks[i]!;
@@ -128,7 +145,9 @@ async function main(): Promise<void> {
       console.log(`  error  ${label}: ${(err as Error).message}`);
       unmatched.push({ query: track, reason: (err as Error).message });
     }
-    if (i < tracks.length - 1) await Bun.sleep(SEARCH_DELAY_MS);
+    if (i < tracks.length - 1 && args.searchDelayMs > 0) {
+      await Bun.sleep(args.searchDelayMs);
+    }
   }
 
   if (args.dryRun) {
