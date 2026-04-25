@@ -42,8 +42,6 @@ export class SpotifyClient {
     body?: unknown,
   ): Promise<T> {
     const url = path.startsWith("http") ? path : `${API_BASE}${path}`;
-    const MAX_TOTAL_BACKOFF_MS = 5 * 60_000;
-    let totalBackoffMs = 0;
     while (true) {
       const res = await fetch(url, {
         method,
@@ -57,16 +55,10 @@ export class SpotifyClient {
       if (res.status === 429) {
         const retryAfter = Number(res.headers.get("Retry-After") ?? "1");
         const waitMs = Math.max(retryAfter * 1000, 1000);
-        if (totalBackoffMs + waitMs > MAX_TOTAL_BACKOFF_MS) {
-          throw new Error(
-            `Spotify ${method} ${path} rate-limited; cumulative backoff would exceed ${MAX_TOTAL_BACKOFF_MS / 1000}s`,
-          );
-        }
         console.log(
-          `  rate-limited by Spotify, waiting ${waitMs / 1000}s before retry (cumulative: ${(totalBackoffMs + waitMs) / 1000}s)`,
+          `  rate-limited by Spotify; waiting ${waitMs / 1000}s before retry...`,
         );
         await sleep(waitMs);
-        totalBackoffMs += waitMs;
         continue;
       }
       if (!res.ok) {
