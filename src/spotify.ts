@@ -1,4 +1,4 @@
-import type { Track } from "./csv.ts";
+import type { ClassicalMetadata, Track } from "./csv.ts";
 
 const API_BASE = "https://api.spotify.com/v1";
 
@@ -75,10 +75,20 @@ export class SpotifyClient {
   }
 
   async searchTrack(track: Track): Promise<SpotifyTrack | null> {
+    if (track.classical) return this.searchClassicalTrack(track.classical);
     const query = buildSearchQuery(track);
     const params = new URLSearchParams({ q: query, type: "track", limit: "1" });
     const res = await this.request<SearchResponse>("GET", `/search?${params}`);
     return res.tracks.items[0] ?? null;
+  }
+
+  private async searchClassicalTrack(
+    meta: ClassicalMetadata,
+  ): Promise<SpotifyTrack | null> {
+    const query = buildClassicalQuery(meta);
+    const params = new URLSearchParams({ q: query, type: "track", limit: "10" });
+    const res = await this.request<SearchResponse>("GET", `/search?${params}`);
+    return pickClassicalResult(res.tracks.items, meta);
   }
 
   async createPlaylist(
@@ -122,6 +132,59 @@ function buildSearchQuery(track: Track): string {
   const cleanedTitle = stripParenthetical(track.title);
   const parts = [`track:${quote(cleanedTitle)}`, `artist:${quote(track.artist)}`];
   return parts.join(" ");
+}
+
+function buildClassicalQuery(meta: ClassicalMetadata): string {
+  const work = stripQueryPunct(meta.work);
+  const movement = stripQueryPunct(meta.movement);
+  const performer = primaryPerformer(meta.performer);
+  return `${work} ${movement} artist:${quote(performer)}`;
+}
+
+function pickClassicalResult(
+  items: SpotifyTrack[],
+  meta: ClassicalMetadata,
+): SpotifyTrack | null {
+  if (items.length === 0) return null;
+  const marker = extractMovementMarker(meta.movement);
+  const catalogDigits = extractCatalogDigits(meta.work);
+  const markerRe = marker ? new RegExp(`\\b${marker}\\.`, "i") : null;
+
+  const scored = items.map((track, idx) => {
+    let score = 0;
+    if (markerRe && markerRe.test(track.name)) score += 10;
+    if (catalogDigits && track.name.toLowerCase().includes(catalogDigits)) score += 5;
+    return { track, idx, score };
+  });
+  scored.sort((a, b) => b.score - a.score || a.idx - b.idx);
+
+  const best = scored[0]!;
+  if (markerRe && !markerRe.test(best.track.name)) return null;
+  return best.track;
+}
+
+function primaryPerformer(performer: string): string {
+  return performer.split(/\s*&\s*/)[0]!.trim();
+}
+
+function stripQueryPunct(s: string): string {
+  return s
+    .replace(/['"]/g, "")
+    .replace(/[:,]/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+function extractMovementMarker(movement: string): string | null {
+  const m = movement.match(/^([IVX]+)\./i);
+  return m ? m[1]!.toUpperCase() : null;
+}
+
+function extractCatalogDigits(work: string): string | null {
+  const strong = work.match(/\b(?:BWV|Op\.?|K\.?|S\.?|Hob\.?)\s*(\d+)\b/i);
+  if (strong) return strong[1]!;
+  const fallback = work.match(/\bNo\.?\s*(\d+)\b/i);
+  return fallback ? fallback[1]! : null;
 }
 
 function stripParenthetical(title: string): string {
