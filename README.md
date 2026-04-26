@@ -2,6 +2,13 @@
 
 A small CLI for creating a Spotify playlist from a CSV file. Built with TypeScript on the [Bun](https://bun.sh) runtime.
 
+## Requirements
+
+- [Bun](https://bun.sh) 1.0+ — runs `src/index.ts` directly and provides `Bun.file`, `Bun.sleep`, and `.env` loading.
+- A Spotify Developer app for the Client ID and Secret (see [Spotify credentials](#spotify-credentials)).
+
+The CLI has no runtime npm dependencies — it relies on Bun's built-ins and the global `fetch` API. The only `devDependencies` are `typescript` and `@types/bun` for type checking.
+
 ## Install
 
 ```bash
@@ -10,15 +17,31 @@ bun install
 
 ## CSV format
 
-The CSV must have a header row with at least `Title` and `Artist` columns. `Album` and `Year` are optional and ignored at search time. Fields may be quoted; standard RFC-4180 quoting (`""` for an embedded quote) is supported.
+Two CSV layouts are supported. The format is detected from the header row.
+
+### Popular music
+
+The header must include `Title` and `Artist`. `Album` and `Year` are optional and ignored at search time. Fields may be quoted; standard RFC-4180 quoting (`""` for an embedded quote) is supported.
 
 ```csv
 "Title","Artist","Album","Year"
-"Good Day","IU","Real","2010"
-"Tonight","BIGBANG","Tonight","2011"
+"Hey Jude","The Beatles","Hey Jude","1968"
+"Bohemian Rhapsody","Queen","A Night at the Opera","1975"
+"Billie Jean","Michael Jackson","Thriller","1982"
+"Smells Like Teen Spirit","Nirvana","Nevermind","1991"
 ```
 
-See [`playlist.csv`](./playlist.csv) for a full example.
+### Classical music
+
+If the header contains `Composer`, `Work`, `Movement`, and `Performer`, the row is treated as a classical track. The CLI builds a movement-aware query against Spotify and prefers results that match the movement marker (e.g., `II.`) and the work's catalog number (BWV/Op./K./S./Hob.).
+
+```csv
+"Composer","Work","Movement","Performer"
+"Beethoven","Piano Concerto No. 5 in E-flat Major, Op. 73, 'Emperor'","I. Allegro","Krystian Zimerman"
+"Beethoven","Piano Concerto No. 5 in E-flat Major, Op. 73, 'Emperor'","II. Adagio un poco mosso","Krystian Zimerman"
+"Beethoven","Piano Concerto No. 5 in E-flat Major, Op. 73, 'Emperor'","III. Rondo: Allegro","Krystian Zimerman"
+"Mozart","Piano Concerto No. 21 in C Major, K. 467, 'Elvira Madigan'","II. Andante","Mitsuko Uchida"
+```
 
 ## Spotify credentials
 
@@ -62,7 +85,7 @@ If no refresh token is available, the CLI starts a local HTTP server on the redi
 ## Usage
 
 ```bash
-bun run src/index.ts --file playlist.csv --name "K-Pop Mix"
+bun run src/index.ts --file playlist.csv --name "Classic Rock"
 ```
 
 Options:
@@ -70,10 +93,11 @@ Options:
 | Flag | Description | Default |
 |---|---|---|
 | `-f, --file <path>` | Source CSV file (required) | — |
-| `-n, --name <name>` | Playlist name (required) | — |
+| `-n, --name <name>` | Playlist name (required unless `--dry-run`) | — |
 | `-v, --visibility <vis>` | `public` or `private` | `private` |
 | `-c, --config <path>` | Path to a JSON config file | — |
 | `-d, --description <text>` | Playlist description | — |
+| `--search-delay-ms <ms>` | Delay between Spotify search calls. Lower values import faster but risk 429 rate limits; raise this if you see `rate-limited by Spotify` lines. | `250` |
 | `--dry-run` | Search only; print match report and exit. Skips OAuth — uses client credentials. | `false` |
 | `-h, --help` | Show usage | — |
 
@@ -81,23 +105,32 @@ Examples:
 
 ```bash
 # Private playlist
-bun run src/index.ts -f playlist.csv -n "K-Pop Mix"
+bun run src/index.ts -f playlist.csv -n "Classic Rock"
 
 # Public playlist with a description
-bun run src/index.ts -f playlist.csv -n "K-Pop Mix" -v public -d "From the CSV"
+bun run src/index.ts -f playlist.csv -n "Classic Rock" -v public -d "From the CSV"
+
+# Classical playlist (composer/work/movement/performer columns)
+bun run src/index.ts -f piano.csv -n "Piano Concertos"
 
 # Use a specific config file
-bun run src/index.ts -f playlist.csv -n "K-Pop Mix" -c ./creds.json
+bun run src/index.ts -f playlist.csv -n "Classic Rock" -c ./creds.json
 
 # Dry run — no browser login required, just check which tracks match
 bun run src/index.ts -f playlist.csv --dry-run
+
+# Slower import to avoid rate limits on large CSVs
+bun run src/index.ts -f playlist.csv -n "Classic Rock" --search-delay-ms 500
 ```
 
 ## How it works
 
-1. Parses the CSV.
-2. Loads credentials and either uses a cached refresh token or runs the OAuth flow.
-3. Looks up each track via `GET /v1/search?type=track&q=track:"…" artist:"…"` and takes the top result.
-4. Creates a playlist (`POST /v1/users/{id}/playlists`) and adds the matched track URIs in batches of 100.
+1. Parses the CSV and detects whether it's a popular or classical track list from the header.
+2. Loads credentials and either uses a cached refresh token or runs the OAuth flow (skipped under `--dry-run`).
+3. Looks up each track via `GET /v1/search?type=track`:
+   - **Popular:** `track:"…" artist:"…"` and takes the top result.
+   - **Classical:** queries by work + movement + primary performer, then scores the top 10 results by movement marker (Roman numeral) and catalog number to pick the best match.
+4. Pauses between searches by `--search-delay-ms` to stay under Spotify's rate limit. If a 429 still comes back, the CLI waits out the `Retry-After` header and continues automatically.
+5. Creates the playlist (`POST /v1/me/playlists`) and adds the matched track URIs in batches of 100 (`POST /v1/playlists/{id}/items`).
 
 Tracks that don't match are listed at the end so you can fix the CSV and re-run.
